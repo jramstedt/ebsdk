@@ -1881,8 +1881,11 @@ pd20:						// check write latency
 	lda	r7, 20(r31)			// pd_byte
 	bsr	r28, srom_iic_read_rom	// byte returned in r5
 	cmpeq	r5, 1, r0		// WR_latency==1 (latency of 0)
-//	bne	r0, pd21			//
-	bne	r0, pd_end			// This fails on Samsung part?
+//	bne	r0, pd21			// Intentionally skip pd21/pd22: early Samsung
+	bne	r0, pd_end			// unbuffered DIMMs (used on DEC/APS reference
+						// boards) shipped with pre-final JEDEC JC-42.5
+						// SPD data where bytes 21 & 22 were unprogrammed
+						// or mis-set, causing false rejections.
 	br	r31, dimm_error		//unsupported write latency
 		
 pd21:						// check 1st general dimm characteristics
@@ -3151,6 +3154,7 @@ srom_iic_stop:
 //--
 // address of IIC rom is  '1010.aaa.d' where a=addr, d=direction=0-W,1-R
 //
+#if 0	/* Unused in single-byte srom_iic_read_rom */
 srom_iic_master_ack:
 
 	load_csr_base(r23)		/* Base for config registers.	*/
@@ -3173,6 +3177,7 @@ srom_iic_master_ack:
 	mb				//
 	USDELAY	(100)			//wait 1 bit time
 	ret	r31, (r29)		//
+#endif
 
 //++
 // ===========================================================================
@@ -3260,7 +3265,7 @@ srom_iic_read_rom_err:
 
 //+
 //=============================================================================
-// = srom_usdelay  - delay (n) microsecond					      =
+// = usdelay  - delay (n) microsecond					      =
 // =============================================================================
 //
 // OVERVIEW:
@@ -3269,7 +3274,7 @@ srom_iic_read_rom_err:
 //
 // FORM OF CALL:
 //
-//	bsr r30, srom_usdelay
+//	bsr	r27, usdelay
 //	
 // RETURNS:
 //
@@ -3278,16 +3283,12 @@ srom_iic_read_rom_err:
 // ARGUMENTS:
 //
 //	r16	- number of microseconds to delay
-//	r24	- CPU speed in psec
 //
 // REGISTERS:
 //
 //	r0	- scratch
 //	r16	- number of microseconds to delay
-//	r20	- scratch
-//	r30	- return address
-//	pt0	- scratch
-//	r24	- CPU speed in psec
+//	r27	- return address
 //
 // CONSTANTS:
 // 
@@ -3299,31 +3300,11 @@ srom_iic_read_rom_err:
 //
 //--
 
-srom_usdelay:
-	bis		r16, r16, r20		// save r16 -> r20
-	//LDLI	(r17, 1000000)
-	//bis		r24, r24, r16		// CPU speed in psec
-	//bsr		r26, nintdivide		//
-	lda		r0, 667(r31)		// hard code for now
-	mulq	r0, r16, r0			// total usec count
-usdelay_init:
-	lda		r20, 1(r31)			// r20 <- 1.0000.0000
-	sll		r20, 32, r20		// :
-	mtpr	r20, ccCtl			// clear cycle count
-	mfpr	r31, pt0			// wait 3 cyc to avoid palcode violation
-	mfpr	r31, pt0
-	mfpr	r31, pt0
-	mfpr	r31, pt0
-usdelay_loop:					// REPEAT
-	rpcc	r20					// : read the cycle counter
-	zapnot	r20, 0x0f, r20		// : clear the high longword
-	cmplt	r0, r20, r20		// : 
-	beq		r20, usdelay_loop	// UNTIL we have waited time specified
-	ret		r31, (r30)			// RETURN
-
 usdelay:						// called using r27
 	bsr	r0,  saveRegisters
-	bsr	r30, srom_usdelay
+	lda	r0, 667(r31)		// cycles per usec (calibrated for 666MHz)
+	mulq	r0, r16, r16		// r16 = total cycles to wait
+	bsr	r27, wait_n_cycles	// reuse overflow-safe rpcc wait loop
 	br	r31, restoreRegisters
 
 //++
@@ -3419,6 +3400,7 @@ restoreRegisters:		// The contents of these registers were
 	nop
     ret     r31, (r27)
 
+#if 0	/* Unused helpers: srom_configure_memory inlines BCR bits and hardcodes BTR */
 //++
 // ===========================================================================
 // =  get_bcr_bits                                                           =
@@ -3503,6 +3485,7 @@ get_btr_bits:
 	// Need to add code here
 	//
 	ret		r31, (r26)
+#endif
 
 #endif	// HARD_MEM_SIZE
 
@@ -3826,9 +3809,11 @@ WriteData:
 ReadRTCData:
 	lda	r1, RTC_DATA_PORT(r31)	/* Real Time Clock data port.	*/
 	br	r31, ReadCont
+#if 0	/* Unused on 164LX (single jumper block at 0x801) */
 ReadConf2:
 	lda	r1, CONF_JUMPERS2(r31)	/* Read the configuration jumpers*/
 	br	r31, ReadCont
+#endif
 ReadConf1:
 	lda	r1, CONF_JUMPERS1(r31)	/* Read the configuration jumpers*/
 
@@ -3912,6 +3897,7 @@ divide_done:
  * Modified
  *	r0,r1,r2,r3,r4,27
  */
+ #if 0	/* Unused in SROM (only nintdivide is called) */
 updivide:
 	bsr	r27, intdivide	/* Do integer division	*/
 	mulq	r16, r0, r1	/* Divisor * Quotient	*/
@@ -3920,6 +3906,7 @@ updivide:
 	addq	r0, 1, r0	/* Round up result	*/
 updivide_done:
 	ret	r31, (r26)
+#endif
 
 
 /* ======================================================================
