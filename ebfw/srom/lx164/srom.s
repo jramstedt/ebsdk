@@ -1658,7 +1658,13 @@ srom_size_memory:
 	bis	r31, r31, r17		// clear dimm_error flag
 	bis	r31, r31, r18		// See above decription
 	bis	r31, r31, r19		// See above decription
-	lda	r11, 1(r31)			// upper lw=worst_speed, lower lw=ecc_present
+	lda	r11, 1(r31)		// upper lw=worst_speed, bit0=ecc, bit1=cl2_ok, bit2=8k_ref
+
+	bsr	r29, ReadConf1		// R0 <- J27 jumpers at port 0x801 (bit 5 = CF5, 0=in, 1=out)
+	srl	r0, 5, r0		// Shift CF5 into bit 0
+	cmovlbc	r0, 3, r11		// If CF5 is IN (bit 5 == 0), allow CL2 (cl2_ok=1, subject to SPD)
+					// Otherwise keep bit1=0 (CL3) until MC_CCR_V_DCLK_DELAY tuned
+
 next_slot:
 
 pd2:						//SDRAM check
@@ -1798,12 +1804,16 @@ pd10:						// check access from clock speed
 pd12:						// check refresh type
 	bis	r6, r6, r5			// pass dimm_slot
 	lda	r7, 12(r31)			// pd_byte
-	bsr	r28, srom_iic_read_rom	// byte returned in r5
-	and	r5, 0x7f, r5		// self refresh bit is a 'don't care'
+	bsr	r28, srom_iic_read_rom		// byte returned in r5
+	and	r5, 0x7f, r5			// self refresh bit is a 'don't care'
 	beq	r5, pd15			// refresh==0||refresh==3 (norm||2x extended)
-	cmpeq	r5, 3, r0		// 
+	cmpeq	r5, 2, r0			// refresh==2 (7.8us 8K-refresh, e.g. 512MB DIMMs)?
+	bne	r0, pd12_8k			// yes -> flag 8K refresh in r11<2>
+	cmpeq	r5, 3, r0			//
 	bne	r0, pd15			//
 	br	r31, dimm_error		// unsupprted refresh rate
+pd12_8k:
+	bis	r11, 4, r11			// set 8K-refresh flag (bit 2)
 
 pd15:						// check clock delay
 	bis	r6, r6, r5			// pass dimm_slot
@@ -1850,6 +1860,10 @@ pd18:						// check CAS latency
 	bis	r6, r6, r5			// pass dimm_slot
 	lda	r7, 18(r31)			// pd_byte
 	bsr	r28, srom_iic_read_rom	// byte returned in r5
+	and	r5, 2, r0			// check if DIMM supports CL2 (bit 1)
+	bne	r0, pd18_cl2_ok		//
+	bic	r11, 2, r11			// clear cl2_ok flag (r11<1>) if CL2 unsupported
+pd18_cl2_ok:
 	and	r5, 4, r0			// must at least support CAS lat == 3 cycles.
 	bne	r0, pd19			//
 	br	r31, dimm_error		// unsupported CAS latency
@@ -2095,12 +2109,17 @@ gtr_m_lo = < -
 	<6 @ gtr_v_idle_bc_width> !-	// part of cache config code
 	<0>>
 #endif
-#define PYXIS_GTR_INIT (\
-	(2 << MC_GTR_V_MIN_RAS_PRECHARGE)	| \
-	(3 << MC_GTR_V_CAS_LATENCY) 		| \
+#define PYXIS_GTR_CL2_INIT (\
+	(1 << MC_GTR_V_MIN_RAS_PRECHARGE)	| \
+	(2 << MC_GTR_V_CAS_LATENCY) 		| \
 	(3 << MC_GTR_V_IDLE_BC_WIDTH)	)
 
-	LDLI	(r17, PYXIS_GTR_INIT)	/* r17 <- GTR bits		*/
+	LDLI	(r17, PYXIS_GTR_CL2_INIT)	/* Start with tightest CL2 + 2-cyc tRP */
+	srl	r11, 1, r0			/* Check cl2_ok flag (r11<1>) */
+	blbs	r0, gtr_cas_ok			/* If all DIMMs support CL2, keep CL2 */
+	lda	r0, (1 << MC_GTR_V_CAS_LATENCY)(r31)
+	addq	r17, r0, r17			/* Otherwise bump CAS_LATENCY 2 -> 3 */
+gtr_cas_ok:
 	ldah	r8, 0x1000(r14)			/* r8 <- PYXIS mem csr base ptr	*/
 	lda	r16, MC_GTR(r8) 			/* r16 <- GTR ptr		*/
 	bsr	r26, srom_wrtest			/* write and test it	*/
@@ -2113,12 +2132,19 @@ rtr_m_lo = < -
 	<0 @ rtr_v_force_ref> !-		// can't force refresh while changing val
 	<0>>
 #endif
-#define PYXIS_RTR_INIT (\
+#define PYXIS_RTR_4K_INIT (\
 	(5 << MC_RTR_V_REFRESH_WIDTH)	| \
-	(14 << MC_RTR_V_REF_INTERVAL)	| \
+	(15 << MC_RTR_V_REF_INTERVAL)	| \
+	(0 << MC_RTR_V_FORCE_REF)	)
+#define PYXIS_RTR_8K_INIT (\
+	(5 << MC_RTR_V_REFRESH_WIDTH)	| \
+	(8 << MC_RTR_V_REF_INTERVAL)	| \
 	(0 << MC_RTR_V_FORCE_REF)	)
 
-	LDLI	(r17, PYXIS_RTR_INIT)	/* r17 <- RTR bits		*/
+	LDLI	(r17, PYXIS_RTR_4K_INIT)	/* Default 14.4us (4K-refresh) interval */
+	LDLI	(r0, PYXIS_RTR_8K_INIT)		/* 7.68us (8K-refresh) interval */
+	srl	r11, 2, r1			/* Check 8k_ref flag (r11<2>) */
+	cmovlbs	r1, r0, r17			/* Use 7.68us interval if any DIMM is 8K */
 	lda	r16, MC_RTR(r8) 			/* r16 <- RTR ptr		*/
 	bsr	r26, srom_wrtest			/* write and test it	*/
 
@@ -2153,7 +2179,7 @@ ForceRefWait:
  *	and the IIC memory sizing the bcache will always be on.  This will have
  *	to change if we run with caches off.
  */
-#define PYXIS_MCR_INIT (\
+#define PYXIS_MCR_CL2_INIT (\
 	(1 << MC_MCR_V_MODE_REQ)		| \
 	(1 << MC_MCR_V_BCACHE_ENABLE)	| \
 	(0 << MC_MCR_V_PIPELINE_CACHE)	| \
@@ -2163,10 +2189,15 @@ ForceRefWait:
 	(0 << MC_MCR_V_DRAM_CLK_AUTO)	| \
 	(2 << MC_MCR_V_DRAM_M0DE_BL)	| \
 	(1 << MC_MCR_V_DRAM_M0DE_WT)	| \
-	(3 << MC_MCR_V_DRAM_M0DE_LM)	)
+	(2 << MC_MCR_V_DRAM_M0DE_LM)	)
 
 	ldah    r16, 0x1000(r14)		/* r16 <- MCR ptr		*/
-	LDLI	(r17, PYXIS_MCR_INIT)	/* r17 <- MCR bits		*/
+	LDLI	(r17, PYXIS_MCR_CL2_INIT)	/* Start with CL2 DRAM mode */
+	srl	r11, 1, r0			/* Check cl2_ok flag (r11<1>) */
+	blbs	r0, mcr_cas_ok			/* If all DIMMs support CL2, keep CL2 */
+	LDLI	(r0, (1 << MC_MCR_V_DRAM_M0DE_LM))
+	addq	r17, r0, r17			/* Otherwise bump DRAM_MODE_LM 2 -> 3 */
+mcr_cas_ok:
 	bsr	r26, srom_wrtest			/* write and test it		*/
 
 /*
@@ -2218,7 +2249,7 @@ check_dimm_type:
 	addq	r4, r1, r4		// next_base += (bank_size>>4)<<6
 	//
 	//
-	lda		r17, 0x22(r31)
+	lda	r17, 0x01(r31)			// Fast precharge, 2-cycle tRCD (30ns @ 66MHz)
 	lda	r16, 0x400(r7)	// BTR[bank] = <timing data>
 	bsr	r26, srom_wrtest		/* write and test it	*/
 	// determine bank_config field
@@ -2827,11 +2858,11 @@ read_more_bits:
 	lda		r4, 0x10(r31)		//scl=0, sda=tristate
 	stl_p	r4, 0(r23)		//
 	mb						//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (50kHz I2C, >=4.7us tLOW spec)
 	lda		r4, 0x30(r31)		//scl=1, sda=tristate (data from slave)
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (50kHz I2C, >=4.0us tHIGH spec)
 	ldl_p	r4,  0(r23)		//get data from slave
 	and		r4, 1, r4		//mask off other junk
 	bis		r4, r3, r3		//
@@ -2841,7 +2872,7 @@ read_more_bits:
 	lda	r4, 0x10(r31)		//scl=0, sda=tristate
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock
 	and	r3, 0xff, r3		//keep only low byte
 	ret	r31, (r29)		//
 
@@ -2911,17 +2942,17 @@ write_more_bits:
 	bis	r0, 0x14, r0		//bring clock low leaving
 	stl_p	r0, 0(r23)		// data line as it was before
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock (5us data hold/setup)
 	srl	r3, 7, r0		//position current msb for xmit
 	and	r0, 0x8, r0		//mask off all but bit to xmit
 	bis	r0, 0x14, r4		//assemble control byte
 	stl_p	r4, 0(r23)		//get sda on bus w/scl=0
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (10us tLOW)
 	bis	r4, 0x30, r4		//scl=1, sda=correct data
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (10us tHIGH)
 	sll	r3, 1, r3		//position next msb
 	subl	r2, 1, r2		//decrement counter
 	bne	r2, write_more_bits
@@ -2929,21 +2960,21 @@ write_more_bits:
 	bic	r4, 0x20, r4		//scl=0, sda=last data bit sent
 	stl_p	r4, 0(r23)		//prepare to receive ACK bit from slave
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock
 	lda	r4, 0x10(r31)		//scl=0, sda=tristate
 	stl_p	r4, 0(r23)		//prepare to receive ACK bit from slave
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (10us tLOW)
 	lda	r4, 0x30(r31)		//scl=1, sda=tristate
 	stl_p	r4, 0(r23)		//ACK bit from slave available
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock (10us tHIGH)
 	ldl_p	r3, 0(r23)		//ACK status is in bit 3		
 	and	r3, 1, r3		//mask off other garbage
 	lda	r4, 0x10(r31)		//scl=0, sda=tristate
 	stl_p	r4, 0(r23)		//Prepare for read
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock
 	ret	r31, (r29)		//
 		
 
@@ -2995,15 +3026,15 @@ srom_iic_start:
 	ldah	r23, 0x6000(r23)	/* build address 0x87.A000.02C0 */
 	lda		r23, 0x2C0(r23)
 		
-	USDELAY (50)			//wait 1/2 bit time
+	USDELAY (5)			//wait 1/4 clock
 	lda	r4, 0x3c(r31)		//scl=1, sda=1
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY (50)			//wait 1/2 bit time
+	USDELAY (5)			//wait 1/4 clock (>=4.7us tSU;STA spec)
 	lda	r4, 0x34(r31)		//Start is sda 1->0 w/ scl=1
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock (>=4.0us tHD;STA spec)
 	ret	r31, (r29)		//
 	
 
@@ -3055,26 +3086,26 @@ srom_iic_stop:
 	ldah	r23, 0x6000(r23)	/* build address 0x87.A000.02C0 */
 	lda		r23, 0x2C0(r23)
 		
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock
 	ldl_p	r0, 0(r23)		//get current state of bus
 	and	r0, 1, r0		//just need IIC data line
 	sll	r0, 3, r0		//move it to data out bit
 	bis	r0, 0x14, r0		//bring clock low leaving
 	stl_p	r0, 0(r23)		// data line as it was before
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock
 	lda	r4, 0x14(r31)		//scl=sda=0
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(100)			//wait 1 bit time
+	USDELAY	(10)			//wait 1/2 clock
 	lda	r4, 0x34(r31)		//stop is sda 0->1 w/scl=1
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock (>=4.0us tSU;STO spec)
 	lda	r4, 0x3c(r31)		//bus idle is scl=sda=1
 	stl_p	r4, 0(r23)		//
 	mb				//
-	USDELAY	(50)			//wait 1/2 bit time
+	USDELAY	(5)			//wait 1/4 clock (>=4.7us tBUF bus-free spec)
 	ret	r31, (r29)		//
 
 //++

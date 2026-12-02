@@ -17,6 +17,7 @@ CAT				= cat
 SROM			= $(TOOLBOX)/srom
 HEXPAD		= $(TOOLBOX)/hexpad
 MAKEROM		= $(TOOLBOX)/makerom
+UPLOAD_URI	?= smb://win2k-host/share/
 
 INCLUDES	= $(SROM_INCLUDES) -I$(OBJDIR) 
 
@@ -142,6 +143,10 @@ $(BOOTDIR):
 ifneq "$(EB_BUILD_SYSTEM)" "WINNT"
 	chmod a+r+x $(BOOTDIR)
 endif
+
+.PHONY: upload
+upload: $(BOOTDIR)$(PROGRAM).hex
+	curl -T $< $(UPLOAD_URI)$(PROGRAM).hex -u :
 
 clean :
 	$(DELETE) *.o *~ \#*\# *.bak *.a core \

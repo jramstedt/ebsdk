@@ -30,6 +30,12 @@ Following programming settings work:
 If you don't have the official [ATDH2200E CONFIGURATOR PROGRAMMING KIT](https://www.microchip.com/en-us/development-tool/atdh2200e) it is easy to build one on a breadboard using [the schematics](https://ww1.microchip.com/downloads/en/DeviceDoc/doc0642.pdf).  
 I used a 5V power supply.
 
+## Uploading SROM .hex to Windows 2000 SMB share
+```
+make -f Makefile.srm upload UPLOAD_URI=smb://win2k-host/share/
+```
+Uses `curl -T` with anonymous SMB access (`-u :`). `UPLOAD_URI` can also be set directly in `ebfw/srom/Makefile.srm`.
+
 # 21174 PYXIS in AlphaPC 164LX
 Enabling ```MC_MCR_M_PIPELINE_CACHE``` causes ```LED_F_MEMCHECKSUM``` error.  
 Disabling ```MC_MCR_M_OVERLAP_DISABLE``` (overlap enabled) causes memory errors.  
