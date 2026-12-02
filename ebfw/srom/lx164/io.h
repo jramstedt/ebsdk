@@ -160,8 +160,8 @@
 #define ROMINC 0x20	/* Adder used to address next byte in ROM */
 #endif
 
-#define SEXT(val) ((val ^ 0x8000) - 0x8000)
-#define SEXT10b(val) ((val ^ 0x200) - 0x200)
+#define SEXT(val) (((val) ^ 0x8000) - 0x8000)
+#define SEXT10b(val) (((val) ^ 0x200) - 0x200)
 
 /*
  * The LDLI macro is used to load a 32 bit sign extended

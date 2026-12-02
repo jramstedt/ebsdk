@@ -548,7 +548,7 @@ wbase_loop:
 	LDLI	(r17, PYXIS_CTRL_K_INIT)	/* r17 <- pyxis_ctrl_k_init	*/
 	bsr	r26, srom_wrtest				/* write and test pyxis_ctrl	*/
 
-	LDLI	(r16, 20000)	/* load cycles into R16.	*/
+	LDLI	(r16, 700000)	/* Hold PCI RST# >= 1.0ms per PCI 2.1 spec (@666MHz) */
 	bsr	r27, wait_n_cycles	/* Count for this many CPU cycles*/
 
 	lda	r16, MC_PYXIS_CTRL(r14)				/* r16 <- pointer to pyxis_ctrl	*/
@@ -1733,7 +1733,7 @@ pd5_b:
 	lda	r0, 1(r31)			// there sub banks - need to set bit in mask
 	sll	r0, r1, r0			// 1<<bank
 	bis	r0, r12, r12		// feature_mask |= 1 << bank
-    lda	r0, 1(r31)			// there sub banks - need to set bit in match
+	lda	r0, 1(r31)			// there sub banks - need to set bit in match
 	sll	r0, 48, r0			// 1<<48
 	bis	r0, r18, r18		// match_data |= (1 << 48)
 	br	r31, pd6			// continue checking
@@ -1834,7 +1834,7 @@ pd17:						//check #SDRAM device banks
 	addl	r1, 8, r1		// (bank+8)
 	sll	r0, r1, r0			// 1<<(bank+8)
 	bis	r0, r12, r12		// feature_mask |= [1 << (bank+8)]
-    lda	r0, 2(r31)			// there 4 banks - need to set bit in match
+	lda	r0, 2(r31)			// there 4 banks - need to set bit in match
 	sll	r0, 56, r0			// 1<<56
 	bis	r0, r18, r18		// match_data |= (1 << 56)
 	lda	r0, 1(r31)			// there are 14 rows if 4bank set
@@ -1845,9 +1845,6 @@ pd17:						//check #SDRAM device banks
 	br	r31, pd18			// continue checking
 pd17_a:
 	br	r31, dimm_error		// unsup # SDRAM device banks
-	lda	r7, 4(r31)			// too large error code
-	br	r31, dimm_error		// error - > DIMM too large
-
 
 pd18:						// check CAS latency	
 	bis	r6, r6, r5			// pass dimm_slot
@@ -2225,9 +2222,9 @@ check_dimm_type:
 	lda	r16, 0x400(r7)	// BTR[bank] = <timing data>
 	bsr	r26, srom_wrtest		/* write and test it	*/
 	// determine bank_config field
-	subq	r3, 1, r1		// bank_config=dimm_type-1
-	lda		r0, 0x1000(r31)		// temp=0x1000
-	cmoveq	r3, r0, r1		// if (dimm_type==0) bank_config=temp
+	subq	r3, 1, r1			// bank_config=dimm_type-1
+	lda	r0, 0x08(r31)			// temp=0b1000 (2GB bank size encoding in BCR<4:1>)
+	cmoveq	r3, r0, r1			// if (dimm_type==0) bank_config=temp
 	sll		r1, 1, r1		// bank_config<<1
 	// insert sub bank flag into bcr bits
 	srl		r12, r2, r0		// (feature_mask>>bank)
@@ -3862,8 +3859,8 @@ divide1:
 	addq	r0, r1, r4	/* r4 = Current test quotient		*/
 	mulq	r4, r16, r2	/* Multiply by C to test		*/
 	sll	r1, 1, r1	/* Pre-increment for next test quotient	*/
-	cmplt	r2, r17, r3	/* Compare multiplied result to B	*/
-	bne	r3, divide1	/* If (A*C)<B do another iteration	*/
+	cmple	r2, r17, r3	/* Compare multiplied result to B	*/
+	bne	r3, divide1	/* If (A*C)<=B do another iteration	*/
 	srl	r1, 2, r1	/* Undo unnecessary increments		*/
 	addq	r0, r1, r0	/* Add increment to quotient		*/
 	cmplt	r1, 2, r3	/* Did this iteration need an increment */
