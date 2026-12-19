@@ -38,4 +38,20 @@ Uses `curl -T` with anonymous SMB access (`-u :`). `UPLOAD_URI` can also be set 
 
 # 21174 PYXIS in AlphaPC 164LX
 Enabling ```MC_MCR_M_PIPELINE_CACHE``` causes ```LED_F_MEMCHECKSUM``` error.  
-Disabling ```MC_MCR_M_OVERLAP_DISABLE``` (overlap enabled) causes memory errors.  
+Disabling ```MC_MCR_M_OVERLAP_DISABLE``` (overlap enabled) causes memory errors.
+
+## Limitations (with fixed srom)
+Although `MC_BCRn<4:1>` (`0000` = 1 GB) allows a single **1,024 MB bank** at `BBAR0 = 0x0000` (`0x00000000`–`0x3FFFFFFF`), **any memory mapped at or above `1,024 MB` (`PA<30> = 1`, `BBAR1 = 0x1000`, `0x40000000+`) fails to decode** and returns floating bus data (`0xFFFF...`)
+Confirmed by testing both `4× 512 MB` (`2.0 GB`) and `2× 512 MB + 2× 256 MB` (`1.5 GB`, using documented `BCR1 = 0xE3` 512 MB encoding on Bank 1)—both failed at `PA<30> = 1`
+Both pairs of 512 MB sticks passed with `0` bad pages in Bank 0 (`1,024 MB`).
+
+## Examine MC registers and memtest
+```
+>>> examine -p -l 8750000000
+>>> examine -p -l 8750000200
+>>> examine -p -l 8750000300
+>>> examine -p -l 8750000800
+>>> examine -p -l 8750000a00
+>>> examine -p -l 8740008200
+>>> memtest -sa 1000000 -l 4000000 -p 2 -m
+```

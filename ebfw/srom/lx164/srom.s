@@ -1684,13 +1684,13 @@ pd3:						//check SDRAM row count
 	bis	r6, r6, r5			// pass dimm_slot
 	lda	r7, 3(r31)			// pd_byte
 	bsr	r28, srom_iic_read_rom	// byte returned in r5
-	blbc	r5, pd3_a		// row count must be adjusted if odd.
-	addl	r5, 1, r5		// 11->12, 13->14
+	cmpeq	r5, 11, r0		// asymmetric 11-row DIMMs count as 12 rows
+	addl	r5, r0, r5		// 11->12, keep 13 as 13 (so 512MB isn't 2x'd to 1GB)
 pd3_a:
 	cmpeq	r5, 12, r0		// row==12?
 	beq	r0, pd3_b				// 
 	br	r31, pd3_d			// save row count
-pd3_b:	cmpeq	r5, 14, r0	// row==14?
+pd3_b:	cmpeq	r5, 13, r0	// row==13? (requires ROWSEL=1 in BCR<6>)
 	bne	r0, pd3_c			//
 	br	r31, dimm_error		// unsupported row count
 pd3_c:	lda	r0, 1(r31)		// there are 14 rows - need to set bit in mask
